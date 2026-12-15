@@ -15,19 +15,24 @@ import {
   TextField,
   Typography
 } from '@mui/material';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
+import { api } from '../../../shared/http';
 import { Controller, useForm } from 'react-hook-form';
 import { useAutoComplete } from '../../../shared/hooks/useAutoComplete';
 import BaseModal from '../../../shared/ui/Modal';
 import { useAuth, useCreateUser } from '../../auth/model/useAuth';
 import {
+  ACCESS_STATUSES,
+  ACCESS_STATUS_LABELS,
   type CreateUser,
   createUserSchema,
   ROLES,
 } from '../../auth/model/user-schema';
-import { fetchGroupByQuery } from '../../groups/model/api-groups';
-import type { Group } from '../../groups/model/types';
-import { RIGHTS, RIGHTS_LABELS } from '../model/types';
+import { getErrorMessage } from '../../../shared/utils';
+
+import { fetchUserGroupsByQuery } from '../../user-groups/model/api';
+import type { UserGroup } from '../../user-groups/model/types';
 interface CreateUserModalProps {
   open: boolean;
   onClose: () => void;
@@ -48,9 +53,15 @@ export const WorkerCreateModal = ({ open, onClose }: CreateUserModalProps) => {
   const { user: currentUser } = useAuth();
   const { mutate: createUser, isPending, error } = useCreateUser();
   const isSA = currentUser?.role === 'SuperAdmin';
+  // Чи дозволив Super Admin адміністраторам груп призначати інших GA своєї групи.
+  const { data: features } = useQuery({
+    queryKey: ['global-settings', 'features'],
+    queryFn: async () => (await api.get<{ gaCanAssignGa: boolean }>('/global-settings/features')).data,
+    enabled: currentUser?.role === 'Admin',
+  });
 
-  const GroupSearch = useAutoComplete<Group>({
-    fetchFn: fetchGroupByQuery,
+  const GroupSearch = useAutoComplete<UserGroup>({
+    fetchFn: fetchUserGroupsByQuery,
   });
 
   const {
@@ -60,11 +71,14 @@ export const WorkerCreateModal = ({ open, onClose }: CreateUserModalProps) => {
     reset,
     watch,
     setValue,
+    setError,
     formState: { errors },
   } = useForm<CreateUser>({
     resolver: zodResolver(createUserSchema),
     defaultValues: {
-      rights: 'Read',
+      accessStatus: 'ReadOnly',
+      statusReason: '',
+      sessionLimit: 0,
       role: 'User',
       firstName: '',
       lastName: '',
@@ -72,7 +86,7 @@ export const WorkerCreateModal = ({ open, onClose }: CreateUserModalProps) => {
       phone: '',
       email: '',
       password: '',
-      auctionGroupId: '',
+      userGroupId: '',
       managedGroup: '',
     },
   });
@@ -85,7 +99,7 @@ export const WorkerCreateModal = ({ open, onClose }: CreateUserModalProps) => {
 
   useEffect(() => {
     if (canManageGroup) {
-      setValue('auctionGroupId', '');
+      setValue('userGroupId', '');
     } else if (isAuctionMember) {
       setValue('managedGroup', '');
     }
@@ -108,17 +122,26 @@ export const WorkerCreateModal = ({ open, onClose }: CreateUserModalProps) => {
 
 
   const onSubmit = (data: CreateUser) => {
+    // Користувач з роллю User завжди належить до групи (для Admin бекенд ставить його групу сам).
+    if (isSA && data.role === 'User' && !data.userGroupId) {
+      setError('userGroupId', { message: 'Оберіть групу для користувача' });
+      return;
+    }
+
     const payload: Partial<CreateUser> = { ...data };
 
     if (!payload.managedGroup || payload.managedGroup.trim() == '') {
       delete payload.managedGroup;
     }
-    if (!payload.auctionGroupId || payload.auctionGroupId.trim() == '') {
-      delete payload.auctionGroupId;
+    if (!payload.userGroupId || payload.userGroupId.trim() == '') {
+      delete payload.userGroupId;
     }
 
     if (isAuctionMember) {
       delete payload.managedGroup;
+    }
+    if (!payload.statusReason?.trim()) {
+      delete payload.statusReason;
     }
 
     createUser(payload as CreateUser, {
@@ -138,7 +161,7 @@ export const WorkerCreateModal = ({ open, onClose }: CreateUserModalProps) => {
           {error && (
             <Grid size={12}>
               <Alert severity="error" sx={{ borderRadius: '8px' }}>
-                Помилка: {error.message}
+                Помилка: {getErrorMessage(error)}
               </Alert>
             </Grid>
           )}
@@ -159,6 +182,13 @@ export const WorkerCreateModal = ({ open, onClose }: CreateUserModalProps) => {
               {...register('lastName')}
               error={!!errors.lastName}
               helperText={errors.lastName?.message}
+            />
+          </Grid>
+          <Grid size={12}>
+            <TextField
+              fullWidth
+              label="По батькові"
+              {...register('middleName')}
             />
           </Grid>
 
@@ -207,7 +237,7 @@ export const WorkerCreateModal = ({ open, onClose }: CreateUserModalProps) => {
                 control={control}
                 render={({ field }) => (
                   <Select {...field} label="Роль">
-                    {ROLES.filter((r) => r !== 'SuperAdmin' || isSA).map(
+                    {ROLES.filter((r) => isSA || r === 'User' || (r === 'Admin' && features?.gaCanAssignGa)).map(
                       (role) => (
                         <MenuItem key={role} value={role}>
                           {role}
@@ -220,7 +250,7 @@ export const WorkerCreateModal = ({ open, onClose }: CreateUserModalProps) => {
             </FormControl>
           </Grid>
 
-          {canManageGroup && (
+          {isSA && canManageGroup && (
             <Grid size={12}>
               <Controller
                 name="managedGroup"
@@ -237,7 +267,7 @@ export const WorkerCreateModal = ({ open, onClose }: CreateUserModalProps) => {
                         GroupSearch.debouncedFetch(val, selected)
                       }
                       onChange={(_, val) => onChange(val?.id || '')}
-                      getOptionLabel={(o) => o.title || ''}
+                      getOptionLabel={(o) => o.name || ''}
                       isOptionEqualToValue={(o, v) => o?.id === v?.id}
                       renderInput={(params) => (
                         <TextField
@@ -254,10 +284,18 @@ export const WorkerCreateModal = ({ open, onClose }: CreateUserModalProps) => {
             </Grid>
           )}
 
-          {isAuctionMember && (
+          {!isSA && (
+            <Grid size={12}>
+              <Typography variant="body2" color="text.secondary">
+                Користувача буде додано до вашої групи.
+              </Typography>
+            </Grid>
+          )}
+
+          {isSA && isAuctionMember && (
             <Grid size={12}>
               <Controller
-                name="auctionGroupId"
+                name="userGroupId"
                 control={control}
                 render={({ field: { onChange, value } }) => {
                   const selected =
@@ -271,14 +309,18 @@ export const WorkerCreateModal = ({ open, onClose }: CreateUserModalProps) => {
                         GroupSearch.debouncedFetch(val, selected)
                       }
                       onChange={(_, val) => onChange(val?.id || '')}
-                      getOptionLabel={(o) => o.title || ''}
+                      getOptionLabel={(o) => o.name || ''}
                       isOptionEqualToValue={(o, v) => o?.id === v?.id}
                       renderInput={(params) => (
                         <TextField
                           {...params}
-                          label="Прив'язати до групи"
-                          error={!!errors.auctionGroupId}
-                          helperText={errors.auctionGroupId?.message}
+                          label={
+                            selectedRole === 'User'
+                              ? 'Група користувача *'
+                              : "Прив'язати до групи"
+                          }
+                          error={!!errors.userGroupId}
+                          helperText={errors.userGroupId?.message}
                         />
                       )}
                     />
@@ -289,29 +331,43 @@ export const WorkerCreateModal = ({ open, onClose }: CreateUserModalProps) => {
           )}
 
           <Grid size={12}>
-            <FormControl fullWidth error={!!errors.rights}>
-              <InputLabel>Права доступу</InputLabel>
+            <FormControl fullWidth error={!!errors.accessStatus}>
+              <InputLabel>Статус доступу</InputLabel>
               <Controller
-                name="rights"
+                name="accessStatus"
                 control={control}
                 render={({ field }) => (
-                  <Select {...field} label="Права доступу">
-                    {RIGHTS.map((right) => (
-                      <MenuItem key={right} value={right}>
-                        {RIGHTS_LABELS[right] || right}
+                  <Select {...field} label="Статус доступу">
+                    {ACCESS_STATUSES.map((status) => (
+                      <MenuItem key={status} value={status}>
+                        {ACCESS_STATUS_LABELS[status]}
                       </MenuItem>
                     ))}
                   </Select>
                 )}
               />
-              {errors.rights && (
-                <Typography variant="caption" color="error" sx={{ mt: 0.5, ml: 1.5 }}>
-                  {errors.rights.message}
-                </Typography>
-              )}
             </FormControl>
           </Grid>
-
+          {watch('accessStatus') !== 'ReadOnly' && (
+            <Grid size={12}>
+              <TextField
+                fullWidth
+                label="Причина статусу (необов'язково)"
+                {...register('statusReason')}
+                helperText="Записується в журнал змін"
+              />
+            </Grid>
+          )}
+          <Grid size={12}>
+            <TextField
+              fullWidth
+              type="number"
+              label="Особистий ліміт одночасних сесій"
+              {...register('sessionLimit', { valueAsNumber: true })}
+              helperText="0 - без особистого ліміту (діють ліміти групи та системи)"
+              slotProps={{ htmlInput: { min: 0 } }}
+            />
+          </Grid>
           <Grid size={12}>
             <Button
               fullWidth

@@ -427,7 +427,7 @@ export default function ImportForm({ tab }: { tab: CalculationTab }) {
                     <Typography variant="body2" color="text.secondary">
                       Курс
                     </Typography>
-                    <Typography variant="h6">{safeToFixed(1.17, 4)}</Typography>
+                    <Typography variant="h6">{safeToFixed(parseNumberish(rozForm.fx), 4)}</Typography>
                   </Grid>
                 </Grid>
               </Paper>
@@ -498,7 +498,7 @@ export default function ImportForm({ tab }: { tab: CalculationTab }) {
                             </TableRow>
                             <TableRow>
                               <TableCell>Брокер</TableCell>
-                              <TableCell>—</TableCell>
+                              <TableCell>-</TableCell>
                               <TableCell>
                                 {formatMoney(card.brokerUSD, 'USD')}
                               </TableCell>
@@ -507,7 +507,7 @@ export default function ImportForm({ tab }: { tab: CalculationTab }) {
                               <TableCell sx={{ fontWeight: 700 }}>
                                 Разом
                               </TableCell>
-                              <TableCell>—</TableCell>
+                              <TableCell>-</TableCell>
                               <TableCell sx={{ fontWeight: 700 }}>
                                 {formatMoney(card.totalUSD, 'USD')}
                               </TableCell>

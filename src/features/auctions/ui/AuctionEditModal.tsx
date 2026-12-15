@@ -1,60 +1,34 @@
 import {
+  Alert,
   Box,
   Button,
+  Checkbox,
   CircularProgress,
+  FormControlLabel,
   TextField
 } from '@mui/material';
+import { getErrorMessage } from '../../../shared/utils';
 import { useState } from 'react';
 import BaseModal from '../../../shared/ui/Modal';
-import type { User } from '../../auth/model/user-schema';
 import type { Auction } from '../model/types';
 import { useEditAuction } from '../model/useAuctions';
 
-interface DeleteAuctionModalProps {
+interface EditAuctionModalProps {
   isModalOpen: boolean;
   handleClose: () => void;
   currentAuction: Auction;
 }
 
-export default function AuctionDeleteModal({
+export default function AuctionEditModal({
   isModalOpen,
   handleClose,
   currentAuction,
-}: DeleteAuctionModalProps) {
-  const { mutate, isPending } = useEditAuction();
+}: EditAuctionModalProps) {
+  const { mutate, isPending, error, isError } = useEditAuction();
+  const [proxyUrl, setProxyUrl] = useState('');
+  const [removeProxy, setRemoveProxy] = useState(false);
   const [title, setTitle] = useState<string>(currentAuction.title);
   const [url, setUrl] = useState<string>(currentAuction.url);
-  const [addedAcounts, setAddedAcounts] = useState<User[]>(
-    currentAuction.users,
-  );
-
-  // const [options, setOptions] = useState<User[]>([]);
-  // const [isLoading, setIsLoading] = useState(false);
-
-  // const debouncedFetch = useMemo(
-  //   () =>
-  //     debounce(async (query: string) => {
-  //       if (!query) {
-  //         setOptions(addedAcounts);
-  //         return;
-  //       }
-
-  //       setIsLoading(true);
-  //       try {
-  //         const { data: results } = await fetchUsersByQuery(query);
-  //         const combined = [...addedAcounts, ...(results || [])];
-  //         const uniqueOptions = Array.from(
-  //           new Map(combined.map((item) => [item.id, item])).values(),
-  //         );
-
-  //         setOptions(uniqueOptions);
-  //       } finally {
-  //         setIsLoading(false);
-  //       }
-  //     }, 400),
-  //   [addedAcounts],
-  // );
-
   const handleSubmit = () => {
     if (!title.trim()) return;
 
@@ -65,14 +39,13 @@ export default function AuctionDeleteModal({
           auctionGroupId: currentAuction.auctionGroupId,
           title: title,
           url: url,
-          users: addedAcounts.map((a) => String(a.id)),
+          ...(removeProxy ? { proxyUrl: '' } : proxyUrl.trim() ? { proxyUrl: proxyUrl.trim() } : {}),
         },
       },
       {
         onSuccess: () => {
           setTitle('');
           setUrl('');
-          setAddedAcounts([]);
           handleClose();
         },
       },
@@ -101,7 +74,7 @@ export default function AuctionDeleteModal({
     >
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, pt: 1 }}>
         <TextField
-          label="Назва акукціона"
+          label="Назва аукціону"
           fullWidth
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -112,47 +85,28 @@ export default function AuctionDeleteModal({
           value={url}
           onChange={(e) => setUrl(e.target.value)}
         />
+        {/* Проксі для сайтів, що блокують IP сервера (Alcopa). Логін і пароль зберігаються зашифрованими. */}
+        <TextField
+          label="Проксі (необов'язково)"
+          fullWidth
+          value={proxyUrl}
+          disabled={removeProxy}
+          onChange={(e) => setProxyUrl(e.target.value)}
+          placeholder="http://логін:пароль@хост:порт"
+          helperText={
+            currentAuction.proxyHost
+              ? `Зараз: ${currentAuction.proxyHost}. Порожнє поле - залишити без змін.`
+              : 'Для сайтів, що блокують IP сервера. Діє для нових сесій.'
+          }
+        />
+        {currentAuction.proxyHost && (
+          <FormControlLabel
+            control={<Checkbox checked={removeProxy} onChange={(e) => setRemoveProxy(e.target.checked)} />}
+            label="Прибрати проксі"
+          />
+        )}
+        {isError && <Alert severity="error">{getErrorMessage(error)}</Alert>}
 
-        {/* <Autocomplete
-          multiple
-          id="async-auctions-select"
-          filterSelectedOptions
-          value={addedAcounts}
-          options={options}
-          loading={isLoading}
-          onInputChange={(_, newInputValue) => {
-            debouncedFetch(newInputValue);
-          }}
-          onChange={(_, newValue) => {
-            setAddedAcounts(newValue);
-            setOptions((prev) => {
-              const combined = [...newValue, ...prev];
-              return Array.from(
-                new Map(combined.map((item) => [item.id, item])).values(),
-              );
-            });
-          }}
-          getOptionLabel={(option) => option.email}
-          isOptionEqualToValue={(option, value) => option.id === value.id}
-          renderInput={(params) => (
-            <TextField
-              {...params}
-              label="Пошук користувачів"
-              placeholder="Введіть назву..."
-              InputProps={{
-                ...params.InputProps,
-                endAdornment: (
-                  <>
-                    {isLoading ? (
-                      <CircularProgress color="inherit" size={20} />
-                    ) : null}
-                    {params.InputProps.endAdornment}
-                  </>
-                ),
-              }}
-            />
-          )}
-        /> */}
       </Box>
     </BaseModal>
   );

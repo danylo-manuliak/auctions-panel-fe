@@ -10,9 +10,11 @@ import {
   InputLabel,
   MenuItem,
   Select,
-  TextField
+  Stack,
+  TextField,
+  Typography,
 } from '@mui/material';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Controller, useForm, type FieldErrors } from 'react-hook-form';
 import { useAutoComplete } from '../../../shared/hooks/useAutoComplete';
 import BaseModal from '../../../shared/ui/Modal';
@@ -23,9 +25,12 @@ import {
   type UpdateUser,
   type User,
 } from '../../auth/model/user-schema';
-import { fetchGroupByQuery } from '../../groups/model/api-groups';
-import type { Group } from '../../groups/model/types';
-import { RIGHTS, RIGHTS_LABELS } from '../model/types';
+
+import { fetchUserGroupsByQuery } from '../../user-groups/model/api';
+import type { UserGroup } from '../../user-groups/model/types';
+import UserStatusDialog from './UserStatusDialog';
+import { statusLabel } from '../../auth/model/user-schema';
+import { getErrorMessage } from '../../../shared/utils';
 
 interface CreateUserModalProps {
   open: boolean;
@@ -41,13 +46,14 @@ export const WorkerEditModal = ({
   const { user: currentUser } = useAuth();
   const { mutate: updateUser, isPending, error } = useUpdateUser();
   const isSA = currentUser?.role === 'SuperAdmin';
+  const [isStatusOpen, setIsStatusOpen] = useState(false);
 
-  const GroupSearch = useAutoComplete<Group>({
-    fetchFn: fetchGroupByQuery,
+  const GroupSearch = useAutoComplete<UserGroup>({
+    fetchFn: fetchUserGroupsByQuery,
     initialSelected: user.managedGroup
       ? [user.managedGroup]
-      : user.auctionGroup
-        ? [user.auctionGroup]
+      : user.userGroup
+        ? [user.userGroup]
         : [],
   });
 
@@ -58,19 +64,21 @@ export const WorkerEditModal = ({
     reset,
     watch,
     setValue,
-    formState: { errors, dirtyFields },
+    setError,
+    formState: { errors },
   } = useForm<UpdateUser>({
     resolver: zodResolver(updateUserSchema),
     defaultValues: {
       firstName: user?.firstName || '',
+      middleName: user?.middleName || '',
       lastName: user?.lastName || '',
       email: user?.email || '',
       city: user.city || '',
       phone: user.phone || '',
       role: user.role,
-      rights: user.rights,
+      sessionLimit: user.sessionLimit ?? 0,
       managedGroup: user.managedGroup?.id || '',
-      auctionGroupId: user.auctionGroupId || '',
+      userGroupId: user.userGroupId || '',
     },
   });
 
@@ -82,7 +90,7 @@ export const WorkerEditModal = ({
 
   useEffect(() => {
     if (canManageGroup) {
-      setValue('auctionGroupId', '');
+      setValue('userGroupId', '');
     } else if (isAuctionMember) {
       setValue('managedGroup', '');
     }
@@ -94,8 +102,8 @@ export const WorkerEditModal = ({
       if (user.managedGroup) {
         groupsToSet.push(user.managedGroup);
       }
-      if (user.auctionGroup) {
-        groupsToSet.push(user.auctionGroup);
+      if (user.userGroup) {
+        groupsToSet.push(user.userGroup);
       }
       if (groupsToSet.length > 0) {
         GroupSearch.setOptions(groupsToSet);
@@ -103,13 +111,14 @@ export const WorkerEditModal = ({
 
       reset({
         firstName: user?.firstName || '',
+        middleName: user?.middleName || '',
         lastName: user?.lastName || '',
         email: user?.email || '',
         city: user.city || '',
         phone: user.phone || '',
         role: user.role,
-        rights: user.rights,
-        auctionGroupId: user.auctionGroupId || '',
+        sessionLimit: user.sessionLimit ?? 0,
+        userGroupId: user.userGroupId || '',
         managedGroup: user.managedGroup?.id || '',
       });
     }
@@ -118,18 +127,22 @@ export const WorkerEditModal = ({
   }, [user, open, reset]);
 
   const onInvalid = (errors: FieldErrors<UpdateUser>) => {
-    console.log('Dirty fields:', dirtyFields);
     console.error('Помилки валідації Zod:', errors);
   };
 
   const onSubmit = (data: UpdateUser) => {
+    if (isSA && data.role === 'User' && !data.userGroupId) {
+      setError('userGroupId', { message: 'Оберіть групу для користувача' });
+      return;
+    }
+
     const payload: Partial<UpdateUser> = { ...data };
 
     if (!payload.managedGroup || payload.managedGroup.trim() == '') {
       delete payload.managedGroup;
     }
-    if (!payload.auctionGroupId || payload.auctionGroupId.trim() == '') {
-      delete payload.auctionGroupId;
+    if (!payload.userGroupId || payload.userGroupId.trim() == '') {
+      delete payload.userGroupId;
     }
 
     if (isAuctionMember) {
@@ -162,12 +175,11 @@ export const WorkerEditModal = ({
           {error && (
             <Grid size={12}>
               <Alert severity="error" sx={{ borderRadius: '8px' }}>
-                {error.message || 'Сталася помилка при оновленні'}
+                {getErrorMessage(error, 'Сталася помилка при оновленні')}
               </Alert>
             </Grid>
           )}
 
-          {/* 1. Ім'я та Прізвище */}
           <Grid size={6}>
             <TextField
               fullWidth
@@ -186,8 +198,14 @@ export const WorkerEditModal = ({
               helperText={errors.lastName?.message}
             />
           </Grid>
+          <Grid size={12}>
+            <TextField
+              fullWidth
+              label="По батькові"
+              {...register('middleName')}
+            />
+          </Grid>
 
-          {/* 2. Email */}
           <Grid size={12}>
             <TextField
               fullWidth
@@ -224,7 +242,7 @@ export const WorkerEditModal = ({
                 name="role"
                 control={control}
                 render={({ field }) => (
-                  <Select {...field} label="Роль">
+                  <Select {...field} label="Роль" disabled={!isSA}>
                     {ROLES.filter((r) => r !== 'SuperAdmin' || isSA).map(
                       (role) => (
                         <MenuItem key={role} value={role}>
@@ -246,10 +264,12 @@ export const WorkerEditModal = ({
               <Controller
                 name="managedGroup"
                 control={control}
-                render={({ field: { onChange } }) => {
-                  const currentSelected = user.managedGroup || null;
+                render={({ field: { onChange, value } }) => {
+                  const currentSelected =
+                    GroupSearch.options.find((g) => g.id === value) || null;
                   return (
                     <Autocomplete
+                      disabled={!isSA}
                       options={GroupSearch.getFilteredOptions(currentSelected)}
                       loading={GroupSearch.isLoading}
                       value={currentSelected}
@@ -257,7 +277,7 @@ export const WorkerEditModal = ({
                         GroupSearch.debouncedFetch(val, currentSelected)
                       }
                       onChange={(_, val) => onChange(val?.id || '')}
-                      getOptionLabel={(o) => o.title || ''}
+                      getOptionLabel={(o) => o.name || ''}
                       isOptionEqualToValue={(o, v) => o?.id === v?.id}
                       renderInput={(params) => (
                         <TextField
@@ -277,12 +297,14 @@ export const WorkerEditModal = ({
           {isAuctionMember && (
             <Grid size={12}>
               <Controller
-                name="auctionGroupId"
+                name="userGroupId"
                 control={control}
-                render={({ field: { onChange } }) => {
-                  const currentSelected = user.auctionGroup || null;
+                render={({ field: { onChange, value } }) => {
+                  const currentSelected =
+                    GroupSearch.options.find((g) => g.id === value) || null;
                   return (
                     <Autocomplete
+                      disabled={!isSA}
                       options={GroupSearch.getFilteredOptions(currentSelected)}
                       loading={GroupSearch.isLoading}
                       value={currentSelected}
@@ -290,14 +312,18 @@ export const WorkerEditModal = ({
                         GroupSearch.debouncedFetch(val, currentSelected)
                       }
                       onChange={(_, val) => onChange(val?.id || '')}
-                      getOptionLabel={(o) => o.title || ''}
+                      getOptionLabel={(o) => o.name || ''}
                       isOptionEqualToValue={(o, v) => o.id === v.id}
                       renderInput={(params) => (
                         <TextField
                           {...params}
-                          label="Прив'язати до групи  "
-                          error={!!errors.auctionGroupId}
-                          helperText={errors.auctionGroupId?.message}
+                          label={
+                            selectedRole === 'User'
+                              ? 'Група користувача *'
+                              : "Прив'язати до групи"
+                          }
+                          error={!!errors.userGroupId}
+                          helperText={errors.userGroupId?.message}
                         />
                       )}
                     />
@@ -308,28 +334,28 @@ export const WorkerEditModal = ({
           )}
 
           <Grid size={12}>
-            <FormControl fullWidth error={!!errors.rights}>
-              <InputLabel>Права доступу</InputLabel>
-              <Controller
-                name="rights"
-                control={control}
-                render={({ field }) => (
-                  <Select {...field} label="Права доступу">
-                    {RIGHTS.map((right) => (
-                      <MenuItem key={right} value={right}>
-                        {RIGHTS_LABELS[right]}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                )}
-              />
-              {errors.rights && (
-                <FormHelperText>{errors.rights.message}</FormHelperText>
-              )}
-            </FormControl>
+            <TextField
+              fullWidth
+              type="number"
+              label="Особистий ліміт одночасних сесій"
+              {...register('sessionLimit', { valueAsNumber: true })}
+              helperText="0 - без особистого ліміту (діють ліміти групи та системи)"
+              slotProps={{ htmlInput: { min: 0 } }}
+            />
           </Grid>
 
-          {/* 8. Кнопка */}
+          {/* Статус доступу змінюється окремо, з причиною (записується в журнал). */}
+          <Grid size={12}>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
+              <Typography variant="body2">
+                Статус доступу: <strong>{statusLabel(user)}</strong>
+              </Typography>
+              <Button variant="outlined" size="small" onClick={() => setIsStatusOpen(true)}>
+                Змінити статус
+              </Button>
+            </Stack>
+          </Grid>
+
           <Grid size={12}>
             <Button
               fullWidth
@@ -347,6 +373,7 @@ export const WorkerEditModal = ({
           </Grid>
         </Grid>
       </form>
+      {isStatusOpen && <UserStatusDialog user={user} onClose={() => setIsStatusOpen(false)} />}
     </BaseModal>
   );
 };

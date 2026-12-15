@@ -17,10 +17,10 @@ import { useAutoComplete } from '../../../shared/hooks/useAutoComplete';
 import BaseModal from '../../../shared/ui/Modal';
 import { ROLES, type UserRole } from '../../auth/model/user-schema';
 import {
-  fetchGroupByid,
-  fetchGroupByQuery,
-} from '../../groups/model/api-groups';
-import type { Group } from '../../groups/model/types';
+  fetchUserGroupById,
+  fetchUserGroupsByQuery,
+} from '../../user-groups/model/api';
+import type { UserGroup } from '../../user-groups/model/types';
 import {
   MaterialVisibility,
   type MaterialVisibilityType,
@@ -30,6 +30,7 @@ import {
   useUpdateTraining,
   useUploadMaterialImage,
 } from '../model/useTraining';
+import { resolveFileUrl } from '../../../shared/utils';
 
 interface MaterialEditorModalProps {
   isOpen: boolean;
@@ -54,7 +55,7 @@ export function TrainingEditModal({
   const [allowedRoles, setAllowedRoles] = useState<UserRole[]>(
     item.allowedRoles || [],
   );
-  const [selectedGroup, setSelectedGroup] = useState<Group | null>(null); // Спочатку null
+  const [selectedGroup, setSelectedGroup] = useState<UserGroup | null>(null);
   const [isPublished, setIsPublished] = useState(item.isPublished || false);
 
   const [createdMaterialId, setCreatedMaterialId] = useState<string | null>(
@@ -64,15 +65,19 @@ export function TrainingEditModal({
   const [preview, setPreview] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isOpen && item.groupId) {
-      fetchGroupByid(item.groupId).then((data) => {
-        setSelectedGroup(data?.at(0) || null);
-      });
+    if (!isOpen) return;
+
+    if (item.groupId) {
+      fetchUserGroupById(item.groupId)
+        .then((data) => setSelectedGroup(data ?? null))
+        .catch(() => setSelectedGroup(null));
+    } else {
+      setSelectedGroup(null);
     }
   }, [isOpen, item.groupId]);
 
-  const groupsSearch = useAutoComplete<Group>({
-    fetchFn: fetchGroupByQuery,
+  const groupsSearch = useAutoComplete<UserGroup>({
+    fetchFn: fetchUserGroupsByQuery,
   });
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement> | null) => {
@@ -87,7 +92,6 @@ export function TrainingEditModal({
     setSelectedFile(file);
 
     if (file) {
-      // Створюємо новий URL для прев'ю
       const objectUrl = URL.createObjectURL(file);
       setPreview(objectUrl);
     } else {
@@ -101,7 +105,6 @@ export function TrainingEditModal({
       allowedRoles,
       visibility,
       isPublished,
-      // ВАЖЛИВО: додаємо groupId у запит
       groupId: visibility === 'Group' ? selectedGroup?.id : undefined,
     };
 
@@ -229,22 +232,21 @@ export function TrainingEditModal({
               />
             </Stack>
 
-            {/* ВИПРАВЛЕНО: 'Groups' замість 'Group' */}
             {visibility === 'Group' && (
               <Autocomplete
                 options={groupsSearch.getFilteredOptions(selectedGroup)}
                 loading={groupsSearch.isLoading}
-                value={selectedGroup} // Робимо компонент контрольованим
+                value={selectedGroup}
                 onInputChange={(_, val) =>
                   groupsSearch.debouncedFetch(val, selectedGroup)
                 }
                 onChange={(_, val) => setSelectedGroup(val)}
-                getOptionLabel={(o) => o.title || ''}
+                getOptionLabel={(o) => o.name || ''}
                 isOptionEqualToValue={(o, v) => o.id === v.id}
                 renderInput={(params) => (
                   <TextField
                     {...params}
-                    label="Прив'язати до групи"
+                    label="Прив'язати до групи користувачів"
                     InputProps={{
                       ...params.InputProps,
                       endAdornment: (
@@ -286,7 +288,6 @@ export function TrainingEditModal({
           </Divider>
         )}
 
-        {/* Секція 2: Завантаження зображення з центруванням */}
 
         {createdMaterialId && (
           <Box
@@ -307,7 +308,7 @@ export function TrainingEditModal({
 
               flexDirection: 'column',
 
-              alignItems: 'center', // Центрування по горизонталі
+              alignItems: 'center',
 
               textAlign: 'center',
             }}
@@ -323,8 +324,8 @@ export function TrainingEditModal({
                 component="img"
                 src={
                   preview ||
-                  item.imageUrl ||
-                  'https://placehold.co/400x200?text=No+Image'
+                  resolveFileUrl(item.imageUrl) ||
+                  '/images/no-photo.jpg'
                 }
                 sx={{
                   width: '100%',

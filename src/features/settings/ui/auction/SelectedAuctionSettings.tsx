@@ -2,11 +2,10 @@ import {
   CheckCircleOutline,
   LockOutlined,
   MouseOutlined,
-  PersonAddOutlined,
 } from '@mui/icons-material';
 import {
+  Alert,
   Autocomplete,
-  Box,
   Chip,
   CircularProgress,
   Paper,
@@ -14,12 +13,9 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useAutoCompleteWithQuery } from '../../../../shared/hooks/useAutoCompleteWithQuery';
 import { Loader } from '../../../../shared/ui/Loader';
+import { getErrorMessage } from '../../../../shared/utils';
 import { useAuction } from '../../../auctions/model/useAuctions';
-import { fetchUsersByQuery } from '../../../auth/model/api-user';
-import { authKeys } from '../../../auth/model/useAuth';
-import type { User } from '../../../auth/model/user-schema';
 import type { Path, Selector } from '../../model/types';
 import {
   useAllowedPaths,
@@ -31,8 +27,6 @@ import {
   useRemoveForbiddenPath,
   useAddAuctionSelector,
   useRemoveForbiddenSelector,
-  useAddAuctionUser,
-  useRemoveAuctionUser,
 } from '../../model/useAuctionSettings';
 
 export default function SelectedAuctionSettings({
@@ -40,12 +34,6 @@ export default function SelectedAuctionSettings({
 }: {
   selectedAuction: string;
 }) {
-  const usersSearch = useAutoCompleteWithQuery<User>({
-    fetchFn: fetchUsersByQuery,
-    queryKey: authKeys.users,
-    debounceTime: 400,
-  });
-
   const { data: allowedPaths, isLoading: isLoadingPath } =
     useAllowedPaths(selectedAuction);
   const { data: forbiddenPaths } = useForbiddenPaths(selectedAuction);
@@ -58,57 +46,9 @@ export default function SelectedAuctionSettings({
   const removeForbidden = useRemoveForbiddenPath();
   const addSelector = useAddAuctionSelector();
   const removeSelector = useRemoveForbiddenSelector();
-  const addUser = useAddAuctionUser();
-  const removeUser = useRemoveAuctionUser();
   if (isLoading || !auction) return <Loader />;
   return (
     <Stack spacing={3} key={selectedAuction}>
-      <Paper sx={{ p: 3, borderRadius: '20px' }}>
-        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }}>
-          <PersonAddOutlined color="secondary" />
-          <Typography variant="h6" sx={{ fontWeight: 700 }}>
-            Дозволені користувачі
-          </Typography>
-        </Stack>
-        <Autocomplete
-          multiple
-          value={[]}
-          options={usersSearch.getFilteredOptions(auction.users || [])}
-          loading={usersSearch.isLoading}
-          onInputChange={(_, val) => usersSearch.onInputChange(val)}
-          getOptionLabel={(o) => `${o.firstName} ${o.lastName} (${o.email})`}
-          filterOptions={(x) => x}
-          onChange={(_, newValue, reason) => {
-            if (reason === 'selectOption') {
-              const lastSelected = newValue[newValue.length - 1];
-              if (lastSelected) {
-                addUser.mutate({ id: auction.id, userId: lastSelected.id });
-              }
-            }
-          }}
-          renderInput={(params) => (
-            <TextField
-              {...params}
-              label="Пошук користувачів"
-              placeholder="Введіть ім'я або email..."
-            />
-          )}
-        />
-        <Box sx={{ mt: 2, display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-          {auction?.users?.map((user: User) => (
-            <Chip
-              key={user.id}
-              label={`${user.firstName} ${user.lastName}`}
-              onDelete={() =>
-                removeUser.mutate({ id: auction.id, userId: user.id })
-              }
-              color="secondary"
-              variant="outlined"
-            />
-          ))}
-        </Box>
-      </Paper>
-      {/* Дозволені сторінки */}
       <Paper sx={{ p: 3, borderRadius: '20px' }}>
         <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }}>
           <CheckCircleOutline color="success" />
@@ -169,7 +109,6 @@ export default function SelectedAuctionSettings({
         />
       </Paper>
 
-      {/* Заборонені переходи */}
       <Paper sx={{ p: 3, borderRadius: '20px' }}>
         <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }}>
           <LockOutlined color="error" />
@@ -195,13 +134,12 @@ export default function SelectedAuctionSettings({
           }}
           renderTags={(value, getTagProps) =>
             value.map((path: string, index: number) => {
-              // Витягуємо key окремо від інших пропсів
               const { key, ...tagProps } = getTagProps({ index });
               const item = forbiddenPaths?.find((p: Path) => p.path === path);
 
               return (
                 <Chip
-                  key={key} // Передаємо key явно
+                  key={key}
                   label={path}
                   {...tagProps}
                   onDelete={() =>
@@ -219,12 +157,20 @@ export default function SelectedAuctionSettings({
             })
           }
           renderInput={(params) => (
-            <TextField {...params} label="URL для блокування" />
+            <TextField
+              {...params}
+              label="Адреса, шлях або шаблон для блокування"
+              helperText="Повна адреса (https://site.com/orders/ - сторінка й усе нижче), шлях (/orders/ - на будь-якій сторінці сайту) або шаблон з * (*/orders/*). Enter - додати."
+            />
           )}
         />
+        {addForbidden.isError && (
+          <Alert severity="error" sx={{ mt: 1 }}>
+            {getErrorMessage(addForbidden.error, 'Не вдалося додати правило')}
+          </Alert>
+        )}
       </Paper>
 
-      {/* Заборонені дії */}
       <Paper sx={{ p: 3, borderRadius: '20px' }}>
         <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }}>
           <MouseOutlined color="primary" />
@@ -250,7 +196,6 @@ export default function SelectedAuctionSettings({
           }}
           renderTags={(value, getTagProps) =>
             value.map((selector: string, index: number) => {
-              // Витягуємо key окремо
               const { key, ...tagProps } = getTagProps({ index });
               const item = selectors?.find(
                 (s: Selector) => s.selector === selector,

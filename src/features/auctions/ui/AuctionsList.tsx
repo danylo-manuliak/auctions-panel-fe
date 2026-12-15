@@ -1,4 +1,4 @@
-import { Gavel } from '@mui/icons-material'; // Іконка для гарного вигляду
+import { Gavel } from '@mui/icons-material';
 import { Box, Grid, Typography } from '@mui/material';
 import { useModal } from '../../../shared/hooks/useModal';
 import AddItemButton from '../../../shared/ui/AddItemButton';
@@ -35,7 +35,6 @@ export default function AuctionsList({
         },
       }}
     >
-      {/* Якщо аукціони є — рендеримо їх */}
       {!isEmpty ? (
         filteredAuctions.map((auction) => (
           <AuctionItem
@@ -45,7 +44,7 @@ export default function AuctionsList({
           />
         ))
       ) : (
-        <Can roles={['User']}>
+        <Can roles={['User', 'Admin']}>
           <Grid size={{ xs: 12 }}>
             <Box
               sx={{
@@ -78,7 +77,7 @@ export default function AuctionsList({
         </Can>
       )}
 
-      <Can roles={['Admin', 'SuperAdmin']}>
+      <Can roles={['SuperAdmin']}>
         {currentGroupId ? (
           <AddItemButton type="auction" isEmpty={isEmpty} onClick={open} />
         ) : (
@@ -102,7 +101,6 @@ export default function AuctionsList({
           </Grid>
         )}
 
-        {/* Модалка */}
         <AuctionAddModal
           currentGroupId={currentGroupId}
           isModalOpen={isOpen}
